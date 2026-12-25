@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0064FF">
-  <meta name="description" content="토스페이먼츠 v2 주문서형 결제위젯 연동 웹 카드결제 단말기 (테스트 키)">
-  <title>TOSS POS · 토스페이먼츠 웹 결제 단말기</title>
+  <meta name="description" content="토스 송금 QR(실수금)와 토스페이먼츠 v2 주문서형 결제위젯(테스트)을 지원하는 웹 결제 단말기">
+  <title>TOSS POS · 토스 송금 QR · 토스페이먼츠 웹 결제 단말기</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230064FF'/%3E%3Ctext x='32' y='44' font-size='34' font-weight='800' text-anchor='middle' fill='white' font-family='Arial'%3E%E2%82%A9%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="style.css?v=1">
+  <link rel="stylesheet" href="style.css?v=2">
   <script defer src="qrcode.min.js"></script>
   <script defer src="https://js.tosspayments.com/v2/standard"></script>
-  <script defer src="app.js?v=1"></script>
+  <script defer src="app.js?v=2"></script>
 </head>
 <body>
   <div class="app" id="app">
@@ -21,11 +21,11 @@
         <div class="brand-mark" aria-hidden="true">₩</div>
         <div class="brand-text">
           <strong>TOSS POS</strong>
-          <span>웹 카드결제 단말기</span>
+          <span>토스 송금 QR · 카드결제 단말기</span>
         </div>
       </div>
       <div class="topbar-right">
-        <span class="mode-badge test" id="modeBadge"><i class="dot" aria-hidden="true"></i><span id="modeBadgeText">TEST MODE · 토스페이먼츠 v2</span></span>
+        <span class="mode-badge transfer" id="modeBadge"><i class="dot" aria-hidden="true"></i><span id="modeBadgeText">실수금 QR · 토스 송금</span></span>
         <button class="icon-btn" id="btnSettings" type="button" aria-label="설정">⚙️ <span>설정</span></button>
       </div>
     </header>
@@ -50,6 +50,16 @@
             <div class="breakdown-item"><span>공급가액</span><strong id="supplyDisplay">₩0</strong></div>
             <div class="breakdown-item"><span>부가세 (10%)</span><strong id="vatDisplay">₩0</strong></div>
           </div>
+        </div>
+
+        <!-- 결제 방식 전환 -->
+        <div class="method-seg" id="payMethodSegment" role="tablist" aria-label="결제 방식 선택">
+          <button type="button" class="seg-btn active" data-method="transfer" role="tab" aria-selected="true">
+            <span class="seg-ico" aria-hidden="true">⚡</span> 토스 송금 QR <span class="seg-tag real">실수금</span>
+          </button>
+          <button type="button" class="seg-btn" data-method="card" role="tab" aria-selected="false">
+            <span class="seg-ico" aria-hidden="true">💳</span> 카드 결제창 <span class="seg-tag test">테스트</span>
+          </button>
         </div>
 
         <div class="quick-grid" aria-label="빠른 금액 버튼">
@@ -83,10 +93,13 @@
         </div>
 
         <button type="button" class="btn outline full" id="btnQrLink">
-          <span aria-hidden="true">▦</span> QR 결제 링크
+          <span aria-hidden="true">▦</span> QR 화면 (송금 QR · 카드 결제 링크)
         </button>
 
-        <p class="foot-note">
+        <p class="foot-note" id="footNoteTransfer">
+          토스 송금 QR은 손님이 토스 앱으로 실제 금액을 송금하는 실수금 결제입니다. 입금을 확인한 뒤 <b>입금 확인 완료</b>로 기록하세요.
+        </p>
+        <p class="foot-note" id="footNoteCard" hidden>
           토스페이먼츠 v2 주문서형 결제위젯 · 테스트 환경에서는 어떤 카드번호를 입력해도 실제 금액이 청구되지 않습니다.
         </p>
       </section>
@@ -114,9 +127,65 @@
 
       <!-- ================= 영수증·QR ================= -->
       <section class="view" id="view-qr" role="tabpanel">
-        <div class="card qr-card">
+        <div class="qr-seg" id="qrSeg" role="tablist" aria-label="QR 종류">
+          <button type="button" class="qr-seg-btn active" data-qr="transfer" role="tab" aria-selected="true">⚡ 토스 송금 QR</button>
+          <button type="button" class="qr-seg-btn" data-qr="card" role="tab" aria-selected="false">💳 카드 결제 링크 QR</button>
+        </div>
+
+        <!-- 토스 송금 QR 패널 (실수금) -->
+        <div class="card qr-card" id="qrPanelTransfer">
           <div class="card-head">
-            <h2>QR 결제 링크</h2>
+            <h2>토스 송금 QR <span class="pill green">실수금</span></h2>
+            <span class="pill" id="trAmountPill">₩0</span>
+          </div>
+
+          <div id="trNoAccount" hidden>
+            <p class="card-desc">아직 등록된 실수금 계좌가 없어요.<br>계좌 정보는 이 기기 브라우저(localStorage)에만 저장되며 공개되지 않습니다.</p>
+            <button type="button" class="btn primary full" id="btnTrRegister">내 계좌 10초 등록하기</button>
+          </div>
+
+          <div id="trContent" hidden>
+            <div class="acct-box">
+              <div class="acct-main">
+                <span class="bank-pill" id="trBankPill">토스뱅크</span>
+                <strong class="acct-num" id="trAcctNum">—</strong>
+                <span class="acct-holder" id="trHolder"></span>
+              </div>
+              <button type="button" class="btn outline small" id="btnTrCopyAcct">계좌번호 복사</button>
+            </div>
+
+            <div class="inline-fields">
+              <label class="inline-field" for="trAmountInput">
+                <span>금액 (원)</span>
+                <input type="text" id="trAmountInput" class="text-input" inputmode="numeric" autocomplete="off" placeholder="예: 15000">
+              </label>
+              <label class="inline-field" for="trMemoInput">
+                <span>메모 (선택)</span>
+                <input type="text" id="trMemoInput" class="text-input" maxlength="20" autocomplete="off" placeholder="예: 소개팅 유료 옵션">
+              </label>
+            </div>
+
+            <div class="qr-box" id="trQrBox"></div>
+            <p class="qr-empty" id="trQrEmpty" hidden>금액을 100원 이상 입력하면 송금 QR이 생성됩니다.</p>
+            <div class="qr-meta" id="trQrMeta">—</div>
+            <div class="qr-url" id="trLinkText">—</div>
+            <p class="qr-guide">스캔 시 토스 앱 송금 화면에 은행·계좌·금액이 자동 입력됩니다.</p>
+
+            <a class="btn primary xl full" id="btnTrOpenToss" href="#">토스 앱으로 바로 송금하기</a>
+            <a class="btn soft-blue full" id="btnTrOpenTossMe" target="_blank" rel="noopener" hidden></a>
+            <div class="btn-row">
+              <button type="button" class="btn outline" id="btnTrCopyLink">링크 복사</button>
+              <button type="button" class="btn outline" id="btnTrCopyCustomer">고객 화면 링크 복사</button>
+            </div>
+            <button type="button" class="btn outline full" id="btnTrChangeAcct" style="margin-top:8px">계좌 변경</button>
+            <button type="button" class="btn green solid xl full" id="btnTrConfirm">입금 확인 완료 (거래내역에 기록)</button>
+          </div>
+        </div>
+
+        <!-- 카드 결제 링크 QR 패널 -->
+        <div class="card qr-card" id="qrPanelCard" hidden>
+          <div class="card-head">
+            <h2>카드 결제 링크 QR</h2>
             <span class="pill" id="qrAmountPill">₩0</span>
           </div>
           <p class="card-desc">고객이 자기 폰으로 스캔하면 지금 금액·상품명 그대로 토스페이먼츠 결제창이 열립니다.</p>
@@ -147,9 +216,23 @@
           <div class="customer-name" id="cName">상품</div>
           <div class="customer-amount" id="cAmount">₩0</div>
           <div class="customer-breakdown" id="cBreakdown">공급가액 ₩0 · 부가세 ₩0</div>
-          <div class="customer-badge">TEST 결제 · 실제 금액 청구 없음</div>
+          <div class="customer-badge" id="cBadge">TEST 결제 · 실제 금액 청구 없음</div>
+
+          <div id="cTransferBox" hidden>
+            <div class="acct-box customer-acct">
+              <div class="acct-main">
+                <span class="bank-pill" id="cBank">토스뱅크</span>
+                <strong class="acct-num" id="cAcct">—</strong>
+                <span class="acct-holder" id="cHolder"></span>
+              </div>
+            </div>
+            <a class="btn primary xl full" id="cTossSend" href="#">토스 앱으로 바로 송금하기</a>
+            <button type="button" class="btn outline full" id="cCopyAcct">계좌번호 복사</button>
+            <p class="foot-note">토스 앱이 없다면 <b>계좌번호 복사</b> 후 사용하는 은행 앱에서 송금해 주세요.</p>
+          </div>
+
           <button type="button" class="btn primary xl full" id="cPayBtn">토스페이먼츠로 결제하기</button>
-          <p class="foot-note">버튼을 누르면 토스페이먼츠 v2 주문서형 결제창(신용·체크카드, 토스페이, 네이버페이 등)이 열립니다.</p>
+          <p class="foot-note" id="cPayFoot">버튼을 누르면 토스페이먼츠 v2 주문서형 결제창(신용·체크카드, 토스페이, 네이버페이 등)이 열립니다.</p>
         </div>
       </section>
     </main>
@@ -212,21 +295,87 @@
     </div>
   </div>
 
-  <!-- ================= QR 모달 ================= -->
-  <div class="modal-backdrop" id="qrModal" hidden>
-    <div class="modal qr-modal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
-      <div class="modal-head">
-        <h2 id="qrModalTitle">QR 결제 링크</h2>
-        <button type="button" class="close-btn" id="qrModalClose" aria-label="닫기">✕</button>
+  <!-- ================= 토스 송금 QR 시트 (실수금) ================= -->
+  <div class="sheet-backdrop" id="transferSheet" hidden>
+    <div class="sheet transfer-sheet" role="dialog" aria-modal="true" aria-labelledby="transferTitle">
+      <div class="sheet-head">
+        <div>
+          <p class="sheet-eyebrow">실수금 · 토스 송금</p>
+          <h2 id="transferTitle">토스 송금 QR</h2>
+        </div>
+        <button type="button" class="close-btn" id="transferClose" aria-label="닫기">✕</button>
       </div>
-      <div class="qr-box big" id="qrModalBox"></div>
-      <div class="qr-meta" id="qrModalMeta">—</div>
-      <div class="qr-url" id="qrModalUrl">—</div>
-      <div class="btn-row">
-        <button type="button" class="btn primary soft-blue" id="btnCopyQrModalLink">링크 복사</button>
-        <button type="button" class="btn outline" id="btnOpenQrModalLink">새 탭에서 열기</button>
+      <div class="sheet-amount-row">
+        <span id="transferOrderName">상품</span>
+        <strong id="transferAmount">₩0</strong>
       </div>
-      <p class="fine">고객이 스캔하면 자기 폰에서 이 금액·상품명으로 결제가 진행됩니다.</p>
+      <div class="sheet-body">
+        <div class="acct-box">
+          <div class="acct-main">
+            <span class="bank-pill" id="transferBankPill">토스뱅크</span>
+            <strong class="acct-num" id="transferAcctNum">—</strong>
+            <span class="acct-holder" id="transferHolder"></span>
+          </div>
+          <button type="button" class="btn outline small" id="transferCopyAcct">계좌번호 복사</button>
+        </div>
+        <div class="qr-box big" id="transferQrBox"></div>
+        <div class="qr-meta" id="transferQrMeta">—</div>
+        <div class="qr-url" id="transferLink">—</div>
+        <p class="qr-guide">스캔 시 토스 앱 송금 화면에 은행·계좌·금액이 자동 입력됩니다.</p>
+        <a class="btn primary xl full" id="transferOpenToss" href="#">토스 앱으로 바로 송금하기</a>
+        <a class="btn soft-blue full" id="transferOpenTossMe" target="_blank" rel="noopener" hidden></a>
+        <div class="btn-row">
+          <button type="button" class="btn outline" id="transferCopyLink">송금 링크 복사</button>
+          <button type="button" class="btn outline" id="transferChangeAcct">계좌 변경</button>
+        </div>
+      </div>
+      <div class="sheet-foot">
+        <button type="button" class="btn green solid xl full" id="btnTransferConfirm">입금 확인 완료 (거래내역에 기록)</button>
+        <p class="fine">손님 입금을 확인한 뒤 누르면 거래내역·영수증에 <b>실수금 · 계좌송금</b>으로 저장됩니다.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 실수금 계좌 등록 시트 ================= -->
+  <div class="sheet-backdrop" id="accountSheet" hidden>
+    <div class="sheet account-sheet" role="dialog" aria-modal="true" aria-labelledby="accountSheetTitle">
+      <div class="sheet-head">
+        <div>
+          <p class="sheet-eyebrow">실수금 계좌 등록</p>
+          <h2 id="accountSheetTitle">내 계좌 10초 등록하기</h2>
+        </div>
+        <button type="button" class="close-btn" id="accountSheetClose" aria-label="닫기">✕</button>
+      </div>
+      <div class="sheet-body">
+        <label class="field-label" for="acctBank">은행</label>
+        <select id="acctBank" class="text-input select-input">
+          <option value="토스뱅크" selected>토스뱅크 (기본)</option>
+          <option value="국민">국민</option>
+          <option value="신한">신한</option>
+          <option value="우리">우리</option>
+          <option value="하나">하나</option>
+          <option value="농협">농협</option>
+          <option value="카카오뱅크">카카오뱅크</option>
+          <option value="케이뱅크">케이뱅크</option>
+          <option value="__custom__">기타 (직접 입력)</option>
+        </select>
+        <input type="text" id="acctBankCustom" class="text-input" maxlength="12" placeholder="은행 이름 직접 입력" autocomplete="off" hidden>
+
+        <label class="field-label" for="acctAccountNo">계좌번호</label>
+        <input type="text" id="acctAccountNo" class="text-input mono" inputmode="numeric" autocomplete="off" placeholder="숫자만 입력 (하이픈은 자동 정리)">
+
+        <label class="field-label" for="acctHolder">예금주 표시명 (선택)</label>
+        <input type="text" id="acctHolder" class="text-input" maxlength="20" autocomplete="off" placeholder="예: 홍길동 (비우면 표시 안 함)">
+
+        <label class="field-label" for="acctTossMe">toss.me 아이디 또는 링크 (선택)</label>
+        <input type="text" id="acctTossMe" class="text-input" maxlength="60" autocomplete="off" spellcheck="false" placeholder="toss.me/아이디 또는 아이디">
+
+        <div class="set-warn" role="note">🔒 입력한 계좌 정보는 <b>이 기기의 브라우저(localStorage)에만 저장</b>됩니다. 서버나 공개 저장소로 전송되지 않습니다.</div>
+      </div>
+      <div class="sheet-foot">
+        <button type="button" class="btn primary xl full" id="btnAccountSave">이 기기에만 저장</button>
+        <p class="fine">저장 즉시 토스 송금 QR을 만들 수 있습니다.</p>
+      </div>
     </div>
   </div>
 
@@ -241,6 +390,43 @@
         <button type="button" class="close-btn" id="settingsClose" aria-label="닫기">✕</button>
       </div>
       <div class="sheet-body settings-body">
+        <!-- 실수금 계좌 설정 -->
+        <section class="set-section" id="accountSettingsSection">
+          <h3>실수금 계좌 설정 <span class="pill green tiny">이 기기 브라우저에만 저장</span></h3>
+          <div class="key-mode-row">
+            <span class="key-mode-pill" id="accountStatus">미등록</span>
+            <span class="fine">토스 송금 QR에 사용할 계좌</span>
+          </div>
+          <label class="field-label" for="setBank">은행</label>
+          <select id="setBank" class="text-input select-input">
+            <option value="토스뱅크" selected>토스뱅크 (기본)</option>
+            <option value="국민">국민</option>
+            <option value="신한">신한</option>
+            <option value="우리">우리</option>
+            <option value="하나">하나</option>
+            <option value="농협">농협</option>
+            <option value="카카오뱅크">카카오뱅크</option>
+            <option value="케이뱅크">케이뱅크</option>
+            <option value="__custom__">기타 (직접 입력)</option>
+          </select>
+          <input type="text" id="setBankCustom" class="text-input" maxlength="12" placeholder="은행 이름 직접 입력" autocomplete="off" hidden>
+
+          <label class="field-label" for="setAccountNo">계좌번호</label>
+          <input type="text" id="setAccountNo" class="text-input mono" inputmode="numeric" autocomplete="off" placeholder="숫자만 입력 (하이픈은 자동 정리)">
+
+          <label class="field-label" for="setHolder">예금주 표시명 (선택)</label>
+          <input type="text" id="setHolder" class="text-input" maxlength="20" autocomplete="off" placeholder="예: 홍길동">
+
+          <label class="field-label" for="setTossMe">toss.me 아이디 또는 링크 (선택)</label>
+          <input type="text" id="setTossMe" class="text-input" maxlength="60" autocomplete="off" spellcheck="false" placeholder="toss.me/아이디 또는 아이디">
+
+          <div class="set-warn" role="note">🔒 계좌번호·예금주는 이 브라우저(localStorage)에만 저장됩니다. 저장소·서버로 전송되지 않습니다.</div>
+          <div class="btn-row">
+            <button type="button" class="btn primary soft-blue small" id="btnSaveAccount">계좌 저장</button>
+            <button type="button" class="btn danger-outline small" id="btnClearAccount">계좌 초기화</button>
+          </div>
+        </section>
+
         <!-- 상점 정보 -->
         <section class="set-section">
           <h3>상점 정보</h3>

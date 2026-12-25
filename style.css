@@ -220,6 +220,8 @@ button { cursor: pointer; border: none; background: none; }
 .mode-badge.live { background: var(--red-soft); color: var(--red); }
 .mode-badge.sim { background: var(--amber-soft); color: var(--amber); }
 .mode-badge.warn { background: var(--amber-soft); color: var(--amber); }
+.mode-badge.transfer { background: var(--green-soft); color: var(--green); }
+.mode-badge.transfer .dot { animation: none; }
 
 .icon-btn {
   display: inline-flex; align-items: center; gap: 4px;
@@ -846,6 +848,90 @@ button { cursor: pointer; border: none; background: none; }
   #receiptModal, .toast { display: none !important; }
   body.printing-receipt #receiptModal { display: block !important; }
 }
+
+/* ---------- 결제 방식 세그먼트 (실수금 QR / 카드 테스트) ---------- */
+.method-seg {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+  padding: 4px; margin-bottom: 10px;
+  background: var(--line); border-radius: 16px;
+}
+.seg-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 44px; padding: 0 6px; border-radius: 12px;
+  font-size: 12.5px; font-weight: 800; color: var(--text-2);
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.seg-btn.active { background: var(--bg-elev); color: var(--text); box-shadow: var(--shadow-sm); }
+.seg-btn[data-method="transfer"].active { color: var(--green); }
+.seg-btn[data-method="card"].active { color: var(--amber); }
+.seg-ico { font-size: 12px; }
+.seg-tag {
+  font-size: 9.5px; font-weight: 800; padding: 2px 5px; border-radius: 999px;
+  line-height: 1.2;
+}
+.seg-tag.real { background: var(--green-soft); color: var(--green); }
+.seg-tag.test { background: var(--amber-soft); color: var(--amber); }
+@media (max-width: 360px) { .seg-tag { display: none; } }
+
+/* ---------- QR 탭 세그먼트 ---------- */
+.qr-seg {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+  padding: 4px; margin-bottom: 10px;
+  background: var(--line); border-radius: 16px;
+}
+.qr-seg-btn {
+  min-height: 40px; padding: 0 6px; border-radius: 12px;
+  font-size: 12.5px; font-weight: 800; color: var(--text-2);
+  white-space: nowrap;
+}
+.qr-seg-btn.active { background: var(--bg-elev); color: var(--blue); box-shadow: var(--shadow-sm); }
+
+.pill.green { background: var(--green-soft); color: var(--green); }
+.pill.tiny { font-size: 10px; padding: 3px 8px; letter-spacing: 0; }
+.key-mode-pill.ok { background: var(--green-soft); color: var(--green); }
+
+/* ---------- 실수금 계좌 표시 ---------- */
+.acct-box {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 13px; margin-bottom: 10px;
+  border-radius: 14px; background: var(--bg-muted); border: 1px solid var(--line);
+}
+.acct-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.bank-pill {
+  padding: 3px 8px; border-radius: 999px;
+  background: var(--blue-soft); color: var(--blue);
+  font-size: 11px; font-weight: 800; white-space: nowrap;
+}
+.acct-num {
+  font-size: 15px; font-weight: 800; letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums; word-break: break-all;
+}
+.acct-holder { font-size: 12px; font-weight: 700; color: var(--text-2); }
+.acct-box .btn { flex: none; }
+.acct-box.customer-acct { margin: 0 0 12px; text-align: left; background: var(--bg-muted); }
+
+.inline-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.inline-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; font-weight: 700; color: var(--text-2); }
+.inline-field .text-input { height: 42px; font-size: 13.5px; border-radius: 12px; }
+
+.qr-guide {
+  margin: 8px 0 12px; text-align: center;
+  font-size: 12px; font-weight: 600; color: var(--text-2); line-height: 1.5;
+}
+a.btn { text-decoration: none; }
+a.btn.full + a.btn.full, .btn.full + .btn-row, .btn-row + .btn.full, .btn-row + .btn-row { margin-top: 8px; }
+.btn.soft-blue.full + .btn-row { margin-top: 8px; }
+.btn.green.solid {
+  background: var(--green); color: #fff;
+  box-shadow: 0 6px 16px rgba(0, 178, 100, 0.26);
+}
+.btn.green.solid:hover { filter: brightness(1.04); }
+.btn.disabled { opacity: 0.45; pointer-events: none; }
+
+.customer-badge.transfer { background: var(--green-soft); color: var(--green); }
+#cTransferBox .btn { margin-top: 8px; }
+#cTransferBox .btn + .btn { margin-top: 8px; }
 
 /* ---------- 모션 최소화 ---------- */
 @media (prefers-reduced-motion: reduce) {

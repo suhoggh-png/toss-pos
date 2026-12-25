@@ -13,6 +13,7 @@
     txs: 'toss-pos:v1:txs',
     pending: 'toss-pos:v1:pending',
     customerKey: 'toss-pos:v1:customerKey',
+    account: 'toss-pos:v1:transferAccount',
   };
   const DEFAULT_PRESETS = ['기본 상품', '소개팅 유료 옵션', '웹사이트 제작'];
   const DEFAULT_SETTINGS = {
@@ -22,6 +23,8 @@
     simMode: false,
     theme: 'system',
   };
+  const BANKS = ['토스뱅크', '국민', '신한', '우리', '하나', '농협', '카카오뱅크', '케이뱅크'];
+  const TRANSFER_METHOD_LABEL = '실수금 · 계좌송금';
   const MIN_AMOUNT = 100;
   const MAX_AMOUNT = 99999990;
 
@@ -210,6 +213,63 @@
     return k;
   }
 
+  /* ---------- 실수금 계좌 (이 브라우저 localStorage에만 저장) ---------- */
+  function normalizeAccountNo(raw) {
+    return String(raw == null ? '' : raw).replace(/[^0-9]/g, '').slice(0, 16);
+  }
+  function cleanAccountInput(raw) {
+    // 입력 중에는 숫자와 하이픈만 허용 (연속 하이픈 정리)
+    return String(raw == null ? '' : raw).replace(/[^0-9-]/g, '').replace(/-{2,}/g, '-').slice(0, 20);
+  }
+  function normalizeTossMe(raw) {
+    let s = String(raw == null ? '' : raw).trim();
+    if (!s) return '';
+    s = s.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/^toss\.me\//i, '');
+    s = s.split(/[/?#]/)[0].replace(/^@/, '');
+    return /^[A-Za-z0-9_.-]{2,30}$/.test(s) ? s : '';
+  }
+  function tossMeUrl(id) { return id ? 'https://toss.me/' + encodeURIComponent(id) : ''; }
+  function formatAccountNo(bank, digits) {
+    const d = normalizeAccountNo(digits);
+    if (!d) return '';
+    if (bank === '토스뱅크' && d.length === 12) return d.replace(/^(\d{4})(\d{4})(\d{4})$/, '$1-$2-$3');
+    return d;
+  }
+  function maskAccountNo(digits) {
+    const d = normalizeAccountNo(digits);
+    if (!d) return '';
+    return '****' + d.slice(-4);
+  }
+  function loadTransferAccount() {
+    const a = readJson(LS.account, null);
+    if (!a || typeof a !== 'object') return null;
+    const accountNo = normalizeAccountNo(a.accountNo);
+    if (accountNo.length < 8) return null;
+    return {
+      bank: String(a.bank || '토스뱅크').slice(0, 12),
+      accountNo: accountNo,
+      holder: String(a.holder || '').slice(0, 20),
+      tossme: normalizeTossMe(a.tossme || ''),
+    };
+  }
+  function saveTransferAccount(acct) {
+    if (!acct) { try { localStorage.removeItem(LS.account); } catch (e) {} return; }
+    writeJson(LS.account, {
+      bank: acct.bank, accountNo: acct.accountNo, holder: acct.holder || '', tossme: acct.tossme || '',
+    });
+  }
+  function buildTossSendLink(acct, amount, memo) {
+    if (!acct || !acct.accountNo) return '';
+    const p = new URLSearchParams();
+    p.set('bank', acct.bank || '토스뱅크');
+    p.set('accountNo', acct.accountNo);
+    p.set('amount', String(Math.round(Number(amount) || 0)));
+    p.set('origin', 'qr');
+    const m = String(memo || '').trim();
+    if (m) p.set('message', m);
+    return 'supertoss://send?' + p.toString();
+  }
+
   /* ---------- 런타임 상태 ---------- */
   let settings = loadSettings();
   let txs = loadTxs();
@@ -219,6 +279,11 @@
     historyFilter: 'all',
     historyQuery: '',
     payMode: 'pos',
+    payMethod: 'transfer',
+    qrTabMode: 'transfer',
+    transferMemo: '',
+    lastTransferLink: '',
+    accountSheetNext: null,
     customerInfo: null,
     widgets: null,
     widgetsKey: null,
@@ -246,7 +311,23 @@
     const badge = $('#modeBadge');
     const text = $('#modeBadgeText');
     if (!badge || !text) return;
-    badge.classList.remove('test', 'live', 'sim', 'warn');
+    badge.classList.remove('test', 'live', 'sim', 'warn', 'transfer');
+    const ci = state.payMode === 'customer' ? state.customerInfo : null;
+    if (ci && ci.pm === 't' && ci.bank && ci.acct && ci.acct.length >= 8) {
+      badge.classList.add('transfer');
+      text.textContent = '실수금 · 토스 송금';
+      return;
+    }
+    if (state.payMethod === 'transfer') {
+      if (loadTransferAccount()) {
+        badge.classList.add('transfer');
+        text.textContent = '실수금 QR · 토스 송금';
+      } else {
+        badge.classList.add('warn');
+        text.textContent = '실수금 · 계좌 등록 필요';
+      }
+      return;
+    }
     if (settings.simMode) {
       badge.classList.add('sim');
       text.textContent = 'SIMULATION · UI 체험';
@@ -396,6 +477,7 @@
     if (isCustomer) {
       $('#view-customer').classList.add('active');
       $('#payBar').classList.add('hide');
+      updateModeBadge();
       return;
     }
     $$('.tab').forEach((b) => {
@@ -406,6 +488,209 @@
     const view = $('#view-' + state.activeTab) || $('#view-pay');
     view.classList.add('active');
     $('#payBar').classList.toggle('hide', state.activeTab !== 'pay');
+    updateModeBadge();
+  }
+
+  /* ---------- 결제 방식 (토스 송금 QR 실수금 / 카드 결제창 테스트) ---------- */
+  function setPayMethod(method) {
+    state.payMethod = method === 'card' ? 'card' : 'transfer';
+    applyPayMethodUI();
+  }
+  function applyPayMethodUI() {
+    const isTransfer = state.payMethod === 'transfer';
+    $$('#payMethodSegment .seg-btn').forEach(function (b) {
+      const on = b.dataset.method === state.payMethod;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const payBtn = $('#btnPayRequest');
+    if (payBtn) payBtn.textContent = isTransfer ? '토스 송금 QR 받기' : '결제 요청하기';
+    const ft = $('#footNoteTransfer');
+    const fc = $('#footNoteCard');
+    if (ft) ft.hidden = !isTransfer;
+    if (fc) fc.hidden = isTransfer;
+    updateModeBadge();
+  }
+
+  /* ---------- 실수금 계좌 폼 ---------- */
+  function fillAccountForm(selectEl, customEl, acct) {
+    const bank = (acct && acct.bank) || '토스뱅크';
+    const isPreset = BANKS.indexOf(bank) >= 0;
+    selectEl.value = isPreset ? bank : '__custom__';
+    customEl.hidden = isPreset;
+    customEl.value = isPreset ? '' : bank;
+  }
+  function readAccountForm(selectEl, customEl, acctEl, holderEl, tossmeEl) {
+    let bank = selectEl.value;
+    if (bank === '__custom__') bank = customEl.value.trim().slice(0, 12);
+    const accountNo = normalizeAccountNo(acctEl.value);
+    const holder = holderEl.value.trim().slice(0, 20);
+    const rawToss = tossmeEl.value.trim();
+    const tossme = normalizeTossMe(rawToss);
+    return { bank: bank, accountNo: accountNo, holder: holder, tossme: tossme, tossmeInvalid: !!rawToss && !tossme };
+  }
+  function validateAccountDraft(d) {
+    if (!d.bank) return '은행을 선택하거나 입력해 주세요';
+    if (d.accountNo.length < 8 || d.accountNo.length > 16) return '계좌번호를 8~16자리 숫자로 입력해 주세요';
+    if (d.tossmeInvalid) return 'toss.me 아이디 형식이 올바르지 않아요 (영문·숫자·._- 2~30자)';
+    return '';
+  }
+
+  /* ---------- 실수금 계좌 등록 시트 (10초 등록) ---------- */
+  function openAccountSheet(next) {
+    state.accountSheetNext = next || null;
+    const acct = loadTransferAccount();
+    fillAccountForm($('#acctBank'), $('#acctBankCustom'), acct);
+    $('#acctAccountNo').value = acct ? formatAccountNo(acct.bank, acct.accountNo) : '';
+    $('#acctHolder').value = acct ? acct.holder : '';
+    $('#acctTossMe').value = acct ? acct.tossme : '';
+    $('#accountSheet').hidden = false;
+    syncScrollLock();
+    setTimeout(function () { try { $('#acctAccountNo').focus(); } catch (e) {} }, 120);
+  }
+  function closeAccountSheet() {
+    $('#accountSheet').hidden = true;
+    state.accountSheetNext = null;
+    syncScrollLock();
+  }
+  function syncAccountStatusUI() {
+    const acct = loadTransferAccount();
+    const el = $('#accountStatus');
+    if (el) {
+      el.className = 'key-mode-pill';
+      if (acct) {
+        el.classList.add('ok');
+        el.textContent = '등록됨 · ' + acct.bank + ' ' + formatAccountNo(acct.bank, acct.accountNo);
+      } else {
+        el.classList.add('warn');
+        el.textContent = '미등록';
+      }
+    }
+    updateModeBadge();
+    renderQrTab();
+  }
+  function submitAccountSheet() {
+    const d = readAccountForm($('#acctBank'), $('#acctBankCustom'), $('#acctAccountNo'), $('#acctHolder'), $('#acctTossMe'));
+    const err = validateAccountDraft(d);
+    if (err) { toast(err); return; }
+    const next = state.accountSheetNext;
+    state.accountSheetNext = null;
+    saveTransferAccount(d);
+    $('#accountSheet').hidden = true;
+    syncScrollLock();
+    syncAccountStatusUI();
+    if ($('#settingsSheet').hidden === false) {
+      // 설정 시트가 열려 있으면 폼도 맞춰 둔다
+      fillAccountForm($('#setBank'), $('#setBankCustom'), d);
+      $('#setAccountNo').value = formatAccountNo(d.bank, d.accountNo);
+      $('#setHolder').value = d.holder;
+      $('#setTossMe').value = d.tossme;
+    }
+    toast('실수금 계좌를 이 기기에 저장했습니다');
+    if (next === 'transfer' && state.amount >= MIN_AMOUNT) openTransferSheet();
+    else if (next === 'qr') switchTab('qr');
+  }
+
+  /* ---------- 토스 송금 QR 시트 (실수금) ---------- */
+  function startTransferPayment() {
+    if (!state.amount || state.amount < MIN_AMOUNT) { toast('결제 금액을 100원 이상 입력해주세요'); return; }
+    if (state.amount > MAX_AMOUNT) { toast('결제 금액이 너무 커요'); return; }
+    if (!loadTransferAccount()) { openAccountSheet('transfer'); return; }
+    openTransferSheet();
+  }
+  function openTransferSheet() {
+    const acct = loadTransferAccount();
+    if (!acct) { openAccountSheet('transfer'); return; }
+    renderTransferSheet(acct);
+    $('#transferSheet').hidden = false;
+    syncScrollLock();
+  }
+  function closeTransferSheet() {
+    $('#transferSheet').hidden = true;
+    syncScrollLock();
+  }
+  function renderTransferSheet(acct) {
+    const a = acct || loadTransferAccount();
+    if (!a) return;
+    const amount = state.amount;
+    const orderName = currentProductName();
+    const link = buildTossSendLink(a, amount, '');
+    $('#transferOrderName').textContent = orderName;
+    $('#transferAmount').textContent = formatKRW(amount);
+    $('#transferBankPill').textContent = a.bank;
+    $('#transferAcctNum').textContent = formatAccountNo(a.bank, a.accountNo);
+    const holderEl = $('#transferHolder');
+    holderEl.textContent = a.holder ? '예금주 ' + a.holder : '';
+    holderEl.hidden = !a.holder;
+    drawQr($('#transferQrBox'), link);
+    $('#transferQrMeta').textContent = orderName + ' · ' + formatKRW(amount);
+    $('#transferLink').textContent = link;
+    $('#transferOpenToss').setAttribute('href', link);
+    const tm = $('#transferOpenTossMe');
+    if (a.tossme) {
+      tm.href = tossMeUrl(a.tossme);
+      tm.textContent = 'toss.me/' + a.tossme + ' 프로필 열기';
+      tm.hidden = false;
+    } else {
+      tm.hidden = true;
+      tm.removeAttribute('href');
+    }
+  }
+  function recordTransferPayment() {
+    const acct = loadTransferAccount();
+    if (!acct) { openAccountSheet('transfer'); return; }
+    if (state.amount < MIN_AMOUNT) { toast('결제 금액을 100원 이상 입력해주세요'); return; }
+    const orderName = currentProductName();
+    const amount = state.amount;
+    const split = splitVat(amount);
+    const now = Date.now();
+    const orderId = genOrderId('TOSS');
+    const tx = {
+      id: orderId,
+      orderId: orderId,
+      paymentKey: 'transfer_' + randStr(20, 'abcdefghijklmnopqrstuvwxyz0123456789'),
+      paymentType: 'TRANSFER',
+      amount: amount,
+      supply: split.supply,
+      vat: split.vat,
+      orderName: orderName,
+      storeName: settings.storeName,
+      methodLabel: TRANSFER_METHOD_LABEL,
+      status: 'done',
+      createdAt: now,
+      authorizedAt: now,
+      approvedAt: now,
+      mode: 'transfer',
+      source: 'pos',
+      sim: false,
+      bank: acct.bank,
+      accountMasked: maskAccountNo(acct.accountNo),
+      holder: acct.holder || '',
+    };
+    txs.unshift(tx);
+    saveTxs();
+    updateTabCount();
+    if (!$('#transferSheet').hidden) closeTransferSheet();
+    renderHistory();
+    renderQrTab();
+    state.resultTxId = tx.id;
+    showResultForTx(tx, 'transfer');
+    toast('입금 확인 완료 · 거래내역에 기록했습니다');
+  }
+  function buildTransferCustomerLink() {
+    const acct = loadTransferAccount();
+    if (!acct) return '';
+    const base = location.origin + location.pathname;
+    const q = new URLSearchParams();
+    q.set('pay', '1');
+    q.set('pm', 't');
+    q.set('a', String(Math.round(state.amount)));
+    q.set('n', currentProductName());
+    q.set('m', settings.storeName);
+    q.set('bank', acct.bank);
+    q.set('acct', acct.accountNo);
+    if (acct.holder) q.set('ah', acct.holder);
+    return base + '?' + q.toString();
   }
 
   /* ---------- 오버레이 공통 ---------- */
@@ -792,7 +1077,7 @@
 
   /* ---------- 결과 모달 ---------- */
   function statusInfo(tx) {
-    if (tx.status === 'done') return { label: '완료', cls: 'done' };
+    if (tx.status === 'done') return { label: tx.mode === 'transfer' ? '입금완료' : '완료', cls: 'done' };
     if (tx.status === 'canceled') return { label: '취소', cls: 'canceled' };
     return { label: '인증완료 · 승인대기', cls: 'pending' };
   }
@@ -859,7 +1144,16 @@
 
   function showResultForTx(tx, phase) {
     state.resultTxId = tx.id;
-    const rows = [
+    const isTransfer = tx.mode === 'transfer';
+    const rows = isTransfer ? [
+      ['상품명', tx.orderName],
+      ['결제수단', tx.methodLabel || TRANSFER_METHOD_LABEL],
+      ['받는 계좌', (tx.bank || '') + ' ' + (tx.accountMasked || '')],
+      ['결제 금액', formatKRW(tx.amount) + ' (공급가액 ' + formatKRW(tx.supply) + ' · 부가세 ' + formatKRW(tx.vat) + ')'],
+      ['거래번호', tx.orderId, true],
+      ['승인 참조', tx.paymentKey || '-', true],
+      ['일시', fmtDateTime(tx.canceledAt || tx.approvedAt || tx.authorizedAt || tx.createdAt)],
+    ] : [
       ['상품명', tx.orderName],
       ['결제수단', tx.methodLabel || '-'],
       ['결제 금액', formatKRW(tx.amount) + ' (공급가액 ' + formatKRW(tx.supply) + ' · 부가세 ' + formatKRW(tx.vat) + ')'],
@@ -901,13 +1195,29 @@
           { label: '닫기', cls: 'ghost', onClick: closeResultModal },
         ],
       });
-    } else if (phase === 'canceled') {
+    } else if (phase === 'transfer') {
       showResultModal({
-        variant: 'fail', icon: '↩', title: '가상 취소 완료',
-        sub: '환불 테스트 · 테스트 환경에서만 적용됩니다',
+        variant: 'done', icon: '✓', title: '입금 확인 완료',
+        sub: '실수금 · 계좌송금 거래로 기록됐어요',
         amountText: formatKRW(tx.amount),
         rows: rows,
-        noticeHtml: '<b>가상 취소(환불 테스트) 처리됨.</b> 실제 환불은 서버에서 <code>POST /v1/payments/{paymentKey}/cancel</code>을 호출해야 합니다.',
+        noticeHtml: '<b>실수금 거래</b>가 거래내역과 영수증에 자동 저장되었습니다. 실제 입금 내역과 대조해 두세요.',
+        noticeClass: 'ok',
+        actions: [
+          { label: '영수증 보기', cls: 'primary', onClick: function () { closeResultModal(); openReceiptModal(tx.id); } },
+          { label: '거래내역 보기', cls: 'outline', onClick: function () { closeResultModal(); switchTab('history'); } },
+          { label: '닫기', cls: 'ghost', onClick: closeResultModal },
+        ],
+      });
+    } else if (phase === 'canceled') {
+      showResultModal({
+        variant: 'fail', icon: '↩', title: isTransfer ? '입금 확인 취소 완료' : '가상 취소 완료',
+        sub: isTransfer ? '실수금 거래가 취소 상태로 변경되었습니다' : '환불 테스트 · 테스트 환경에서만 적용됩니다',
+        amountText: formatKRW(tx.amount),
+        rows: rows,
+        noticeHtml: isTransfer
+          ? '<b>입금 확인 기록이 취소 처리되었습니다.</b> 실제 송금 돌려드리기는 토스·은행 앱에서 직접 진행해 주세요.'
+          : '<b>가상 취소(환불 테스트) 처리됨.</b> 실제 환불은 서버에서 <code>POST /v1/payments/{paymentKey}/cancel</code>을 호출해야 합니다.',
         noticeClass: 'info',
         actions: [
           { label: '거래내역 보기', cls: 'outline', onClick: function () { closeResultModal(); switchTab('history'); } },
@@ -957,7 +1267,7 @@
     renderQrTab();
     if (!$('#resultModal').hidden && state.resultTxId === txId) showResultForTx(tx, 'canceled');
     if (!$('#receiptModal').hidden && state.currentReceiptId === txId) renderReceiptModal(txId);
-    toast('가상 취소(환불 테스트) 처리되었습니다');
+    toast(tx.mode === 'transfer' ? '입금 확인을 취소 처리했습니다' : '가상 취소(환불 테스트) 처리되었습니다');
   }
 
   function saveTxs() {
@@ -1008,7 +1318,7 @@
         quick = '<button type="button" class="mini-btn approve" data-action="approve" data-id="' + esc(tx.id) + '">가상 승인</button>' +
           '<button type="button" class="mini-btn cancel" data-action="cancel" data-id="' + esc(tx.id) + '">가상 취소</button>';
       } else if (tx.status === 'done') {
-        quick = '<button type="button" class="mini-btn cancel" data-action="cancel" data-id="' + esc(tx.id) + '">가상 취소</button>';
+        quick = '<button type="button" class="mini-btn cancel" data-action="cancel" data-id="' + esc(tx.id) + '">' + (tx.mode === 'transfer' ? '입금 취소' : '가상 취소') + '</button>';
       }
       return '<article class="tx-card" data-id="' + esc(tx.id) + '" tabindex="0" role="button" aria-label="' + esc(tx.orderName) + ' 영수증 보기">' +
         '<div class="tx-main">' +
@@ -1028,15 +1338,24 @@
   function receiptHtml(tx) {
     const st = statusInfo(tx);
     const when = tx.canceledAt || tx.approvedAt || tx.authorizedAt || tx.createdAt;
-    const modeText = tx.sim ? '시뮬레이션' : (tx.mode === 'live' ? 'LIVE' : 'TEST');
-    const extra = (tx.virtualApproval ? ' · 가상 승인' : '') + (tx.virtualCancel ? ' · 가상 취소' : '');
-    const note = tx.status === 'pending'
-      ? '인증만 완료된 상태입니다. 서버 승인 API(POST /v1/payments/confirm) 호출 후 최종 승인됩니다.'
-      : tx.status === 'done'
-        ? (tx.sim ? '시뮬레이션 모드로 생성된 테스트 영수증입니다.' : '가상 승인으로 처리된 테스트 영수증입니다.')
-        : '가상 취소(환불 테스트) 처리된 테스트 영수증입니다.';
+    const isTransfer = tx.mode === 'transfer';
+    const modeText = isTransfer ? '실수금' : (tx.sim ? '시뮬레이션' : (tx.mode === 'live' ? 'LIVE' : 'TEST'));
+    const extra = (tx.virtualApproval ? ' · 가상 승인' : '') + (tx.virtualCancel ? (isTransfer ? ' · 입금 확인 취소' : ' · 가상 취소') : '');
+    let note;
+    if (isTransfer) {
+      note = tx.status === 'canceled' ? '입금 확인이 취소 처리된 실수금 영수증입니다.' : '계좌 입금을 확인한 뒤 발행된 실수금 영수증입니다.';
+    } else if (tx.status === 'pending') {
+      note = '인증만 완료된 상태입니다. 서버 승인 API(POST /v1/payments/confirm) 호출 후 최종 승인됩니다.';
+    } else if (tx.status === 'done') {
+      note = tx.sim ? '시뮬레이션 모드로 생성된 테스트 영수증입니다.' : '가상 승인으로 처리된 테스트 영수증입니다.';
+    } else {
+      note = '가상 취소(환불 테스트) 처리된 테스트 영수증입니다.';
+    }
+    const acctRow = isTransfer
+      ? '<div><dt>받는 계좌</dt><dd>' + esc((tx.bank || '') + ' ' + (tx.accountMasked || '')) + (tx.holder ? ' (' + esc(tx.holder) + ')' : '') + '</dd></div>'
+      : '';
     return '' +
-      '<div class="receipt-watermark">' + (tx.sim ? 'SIM' : 'TEST') + '</div>' +
+      '<div class="receipt-watermark">' + (isTransfer ? '실수금' : (tx.sim ? 'SIM' : 'TEST')) + '</div>' +
       '<div class="receipt-top"><div class="receipt-store">' + esc(tx.storeName || settings.storeName) + '</div>' +
       '<div class="receipt-title">RECEIPT · 영수증</div></div>' +
       '<div class="receipt-status-row"><span class="receipt-status ' + st.cls + '">' + esc(st.label) + '</span></div>' +
@@ -1044,8 +1363,9 @@
         '<div><dt>' + (tx.status === 'canceled' ? '취소일시' : '승인일시') + '</dt><dd>' + esc(fmtDateTime(when)) + '</dd></div>' +
         '<div><dt>상품명</dt><dd>' + esc(tx.orderName) + '</dd></div>' +
         '<div><dt>결제수단</dt><dd>' + esc(tx.methodLabel || '토스페이먼츠') + ' · ' + esc(tx.paymentType || 'NORMAL') + '</dd></div>' +
+        acctRow +
         '<div><dt>주문번호</dt><dd class="mono">' + esc(tx.orderId) + '</dd></div>' +
-        '<div><dt>paymentKey</dt><dd class="mono">' + esc(tx.paymentKey || '-') + '</dd></div>' +
+        '<div><dt>' + (isTransfer ? '승인 참조' : 'paymentKey') + '</dt><dd class="mono">' + esc(tx.paymentKey || '-') + '</dd></div>' +
       '</dl>' +
       '<div class="receipt-lines">' +
         '<div><span>공급가액</span><strong>' + formatKRW(tx.supply) + '</strong></div>' +
@@ -1053,27 +1373,32 @@
         '<div><span>결제 방식</span><strong>' + esc(modeText + extra) + '</strong></div>' +
       '</div>' +
       '<div class="receipt-total"><span>합계</span><strong>' + formatKRW(tx.amount) + '</strong></div>' +
-      '<div class="receipt-test-note">' + (tx.sim ? 'SIMULATION · 실제 결제 아님' : 'TEST 결제 · 실제 금액 청구 없음') + '</div>' +
+      '<div class="receipt-test-note">' + (isTransfer ? '실수금 · 토스 송금 QR' : (tx.sim ? 'SIMULATION · 실제 결제 아님' : 'TEST 결제 · 실제 금액 청구 없음')) + '</div>' +
       '<div class="receipt-foot-note">' + esc(note) + '</div>';
   }
 
   function receiptText(tx) {
     const st = statusInfo(tx);
     const when = tx.canceledAt || tx.approvedAt || tx.authorizedAt || tx.createdAt;
-    return [
-      '[영수증 · ' + (tx.sim ? 'SIMULATION' : 'TEST 결제') + ']',
+    const isTransfer = tx.mode === 'transfer';
+    const lines = [
+      '[영수증 · ' + (isTransfer ? '실수금 · 계좌송금' : (tx.sim ? 'SIMULATION' : 'TEST 결제')) + ']',
       '상호: ' + (tx.storeName || settings.storeName),
       '상태: ' + st.label,
       '일시: ' + fmtDateTime(when),
       '상품명: ' + tx.orderName,
       '결제수단: ' + (tx.methodLabel || '토스페이먼츠') + ' (' + (tx.paymentType || 'NORMAL') + ')',
+    ];
+    if (isTransfer) lines.push('받는 계좌: ' + (tx.bank || '') + ' ' + (tx.accountMasked || ''));
+    lines.push(
       '주문번호: ' + tx.orderId,
-      'paymentKey: ' + (tx.paymentKey || '-'),
+      (isTransfer ? '승인 참조: ' : 'paymentKey: ') + (tx.paymentKey || '-'),
       '공급가액: ' + formatKRW(tx.supply),
       '부가세(10%): ' + formatKRW(tx.vat),
       '합계: ' + formatKRW(tx.amount),
-      tx.sim ? '※ 시뮬레이션 모드로 생성된 영수증입니다.' : '※ 테스트 결제입니다. 실제 금액이 청구되지 않았습니다.',
-    ].join('\n');
+      isTransfer ? '※ 계좌 입금 확인 후 발행된 실수금 영수증입니다.' : (tx.sim ? '※ 시뮬레이션 모드로 생성된 영수증입니다.' : '※ 테스트 결제입니다. 실제 금액이 청구되지 않았습니다.')
+    );
+    return lines.join('\n');
   }
 
   function openReceiptModal(id) {
@@ -1098,7 +1423,7 @@
       actions.push({ label: '✅ 가상 승인 처리', cls: 'green-soft', onClick: function () { applyVirtualApprove(tx.id); } });
     }
     if (tx.status === 'pending' || tx.status === 'done') {
-      actions.push({ label: '↩︎ 가상 취소 (환불 테스트)', cls: 'danger-soft', onClick: function () { applyVirtualCancel(tx.id); } });
+      actions.push({ label: tx.mode === 'transfer' ? '↩︎ 입금 확인 취소' : '↩︎ 가상 취소 (환불 테스트)', cls: 'danger-soft', onClick: function () { applyVirtualCancel(tx.id); } });
     }
     actions.push({ label: '📋 텍스트 복사', cls: 'outline', onClick: function () { copyText(receiptText(tx), '영수증 텍스트를 복사했습니다'); } });
     actions.push({ label: '🖨 인쇄', cls: 'outline', onClick: printReceipt });
@@ -1146,8 +1471,76 @@
     }
     return { amount: state.amount, orderName: currentProductName(), storeName: settings.storeName };
   }
-  function renderQrTab() {
-    if (!$('#view-qr')) return;
+  function switchQrTab(mode) {
+    state.qrTabMode = mode === 'card' ? 'card' : 'transfer';
+    renderQrTab();
+  }
+  function syncTransferAmountInput() {
+    const inp = $('#trAmountInput');
+    if (!inp) return;
+    if (document.activeElement === inp) return;
+    const v = state.amount > 0 ? String(state.amount) : '';
+    if (inp.value.replace(/[^0-9]/g, '') !== v) inp.value = v;
+  }
+  function renderTransferQrPanel() {
+    const acct = loadTransferAccount();
+    const noAcct = $('#trNoAccount');
+    const content = $('#trContent');
+    $('#trAmountPill').textContent = formatKRW(state.amount);
+    if (!acct) {
+      noAcct.hidden = false;
+      content.hidden = true;
+      return;
+    }
+    noAcct.hidden = true;
+    content.hidden = false;
+    $('#trBankPill').textContent = acct.bank;
+    $('#trAcctNum').textContent = formatAccountNo(acct.bank, acct.accountNo);
+    const h = $('#trHolder');
+    h.textContent = acct.holder ? '예금주 ' + acct.holder : '';
+    h.hidden = !acct.holder;
+    syncTransferAmountInput();
+    const memoInput = $('#trMemoInput');
+    if (document.activeElement !== memoInput && memoInput.value !== state.transferMemo) memoInput.value = state.transferMemo;
+
+    const amount = state.amount;
+    const qrBox = $('#trQrBox');
+    const empty = $('#trQrEmpty');
+    const meta = $('#trQrMeta');
+    const linkEl = $('#trLinkText');
+    const openToss = $('#btnTrOpenToss');
+    const tm = $('#btnTrOpenTossMe');
+    if (amount < MIN_AMOUNT) {
+      state.lastTransferLink = '';
+      qrBox.classList.add('empty');
+      qrBox.innerHTML = '';
+      empty.hidden = false;
+      meta.textContent = '—';
+      linkEl.textContent = '—';
+      openToss.setAttribute('href', '#');
+      openToss.classList.add('disabled');
+    } else {
+      const link = buildTossSendLink(acct, amount, state.transferMemo);
+      state.lastTransferLink = link;
+      qrBox.classList.remove('empty');
+      empty.hidden = true;
+      drawQr(qrBox, link);
+      const memo = state.transferMemo.trim();
+      meta.textContent = currentProductName() + ' · ' + formatKRW(amount) + (memo ? ' · ' + memo : '');
+      linkEl.textContent = link;
+      openToss.setAttribute('href', link);
+      openToss.classList.remove('disabled');
+    }
+    if (acct.tossme) {
+      tm.href = tossMeUrl(acct.tossme);
+      tm.textContent = 'toss.me/' + acct.tossme + ' 프로필 열기';
+      tm.hidden = false;
+    } else {
+      tm.hidden = true;
+      tm.removeAttribute('href');
+    }
+  }
+  function renderCardQrPanel() {
     const order = qrOrder();
     const valid = order.amount >= MIN_AMOUNT;
     $('#qrAmountPill').textContent = formatKRW(order.amount);
@@ -1171,6 +1564,19 @@
       meta.textContent = order.orderName + ' · ' + formatKRW(order.amount);
       urlEl.textContent = link;
     }
+  }
+  function renderQrTab() {
+    if (!$('#view-qr')) return;
+    const mode = state.qrTabMode;
+    $$('#qrSeg .qr-seg-btn').forEach(function (b) {
+      const on = b.dataset.qr === mode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $('#qrPanelTransfer').hidden = mode !== 'transfer';
+    $('#qrPanelCard').hidden = mode !== 'card';
+    if (mode === 'transfer') renderTransferQrPanel();
+    else renderCardQrPanel();
 
     // 최근 영수증 미리보기
     const latest = $('#latestReceipt');
@@ -1188,25 +1594,6 @@
         '</div>';
     }
   }
-  function openQrModal() {
-    const order = qrOrder();
-    if (order.amount < MIN_AMOUNT) {
-      toast('결제 금액을 100원 이상 입력하면 QR이 생성됩니다');
-      return;
-    }
-    const link = buildPayLink(order);
-    state.lastQrLink = link;
-    const box = $('#qrModalBox');
-    drawQr(box, link);
-    $('#qrModalMeta').textContent = order.orderName + ' · ' + formatKRW(order.amount);
-    $('#qrModalUrl').textContent = link;
-    $('#qrModal').hidden = false;
-    syncScrollLock();
-  }
-  function closeQrModal() {
-    $('#qrModal').hidden = true;
-    syncScrollLock();
-  }
 
   /* ---------- 고객 QR 결제 화면 ---------- */
   function setCustomerInfo(info) {
@@ -1214,6 +1601,10 @@
       amount: Math.max(0, Math.min(MAX_AMOUNT, Math.round(Number(info && info.amount) || 0))),
       orderName: String((info && info.orderName) || '기본 상품').slice(0, 100),
       storeName: String((info && info.storeName) || settings.storeName).slice(0, 30),
+      pm: info && info.pm === 't' ? 't' : 'card',
+      bank: String((info && info.bank) || '').slice(0, 12),
+      acct: normalizeAccountNo(info && info.acct),
+      holder: String((info && info.holder) || '').slice(0, 20),
     };
   }
   function enterCustomerView() {
@@ -1223,10 +1614,33 @@
     $('#cAmount').textContent = formatKRW(c.amount);
     const s = splitVat(c.amount);
     $('#cBreakdown').textContent = '공급가액 ' + formatKRW(s.supply) + ' · 부가세 ' + formatKRW(s.vat);
+    const transfer = c.pm === 't' && !!c.bank && c.acct.length >= 8;
+    $('#cTransferBox').hidden = !transfer;
+    $('#cPayBtn').hidden = transfer;
+    $('#cPayFoot').hidden = transfer;
+    const badge = $('#cBadge');
+    badge.textContent = transfer ? '실수금 · 토스 송금' : 'TEST 결제 · 실제 금액 청구 없음';
+    badge.classList.toggle('transfer', transfer);
+    if (transfer) {
+      $('#cBank').textContent = c.bank;
+      $('#cAcct').textContent = formatAccountNo(c.bank, c.acct);
+      const h = $('#cHolder');
+      h.textContent = c.holder ? '예금주 ' + c.holder : '';
+      h.hidden = !c.holder;
+      const a = $('#cTossSend');
+      if (c.amount >= MIN_AMOUNT) {
+        a.setAttribute('href', buildTossSendLink({ bank: c.bank, accountNo: c.acct }, c.amount, ''));
+        a.classList.remove('disabled');
+      } else {
+        a.setAttribute('href', '#');
+        a.classList.add('disabled');
+      }
+    }
     const btn = $('#cPayBtn');
     const ok = c.amount >= MIN_AMOUNT;
     btn.disabled = !ok;
     btn.textContent = ok ? formatKRW(c.amount) + ' 결제하기' : '결제 금액 정보가 없습니다';
+    updateModeBadge();
   }
 
   /* ---------- 설정 ---------- */
@@ -1270,6 +1684,16 @@
     $('#setClientKey').value = settings.clientKey;
     $('#setSimMode').checked = !!settings.simMode;
     updateKeyHint(settings.clientKey);
+    const acct = loadTransferAccount();
+    fillAccountForm($('#setBank'), $('#setBankCustom'), acct);
+    $('#setAccountNo').value = acct ? formatAccountNo(acct.bank, acct.accountNo) : '';
+    $('#setHolder').value = acct ? acct.holder : '';
+    $('#setTossMe').value = acct ? acct.tossme : '';
+    const stEl = $('#accountStatus');
+    if (stEl) {
+      stEl.className = 'key-mode-pill' + (acct ? ' ok' : ' warn');
+      stEl.textContent = acct ? '등록됨 · ' + acct.bank + ' ' + formatAccountNo(acct.bank, acct.accountNo) : '미등록';
+    }
     renderPresetEditList();
     renderApiCode();
     $('#newPresetInput').value = '';
@@ -1287,6 +1711,21 @@
     state.settingsDraft = null;
     syncScrollLock();
   }
+  function saveAccountFromSettings() {
+    const d = readAccountForm($('#setBank'), $('#setBankCustom'), $('#setAccountNo'), $('#setHolder'), $('#setTossMe'));
+    if (!d.accountNo) return '계좌번호를 입력해 주세요';
+    const err = validateAccountDraft(d);
+    if (err) return err;
+    saveTransferAccount(d);
+    const stEl = $('#accountStatus');
+    if (stEl) {
+      stEl.className = 'key-mode-pill ok';
+      stEl.textContent = '등록됨 · ' + d.bank + ' ' + formatAccountNo(d.bank, d.accountNo);
+    }
+    $('#setAccountNo').value = formatAccountNo(d.bank, d.accountNo);
+    syncAccountStatusUI();
+    return '';
+  }
   function saveSettingsFromForm() {
     const key = $('#setClientKey').value.trim();
     const sim = $('#setSimMode').checked;
@@ -1300,6 +1739,11 @@
     if (!sim && !/^(test|live)_gck_/.test(key)) {
       toast('클라이언트 키는 test_gck_ 또는 live_gck_로 시작해야 합니다');
       return;
+    }
+    const acctDraft = readAccountForm($('#setBank'), $('#setBankCustom'), $('#setAccountNo'), $('#setHolder'), $('#setTossMe'));
+    if (acctDraft.accountNo) {
+      const acctErr = validateAccountDraft(acctDraft);
+      if (acctErr) { toast(acctErr); return; }
     }
     const prevKey = settings.clientKey;
     const presets = (state.settingsDraft ? state.settingsDraft.presets : settings.presets)
@@ -1315,6 +1759,7 @@
       presets: presets.length ? presets : DEFAULT_PRESETS.slice(),
     });
     writeJson(LS.settings, settings);
+    if (acctDraft.accountNo) saveTransferAccount(acctDraft);
     applyTheme();
     updateModeBadge();
     renderPresetChips();
@@ -1336,6 +1781,31 @@
     $('#settingsClose').addEventListener('click', closeSettings);
     $('#settingsSheet').addEventListener('click', function (e) { if (e.target === $('#settingsSheet')) closeSettings(); });
     $('#btnSaveSettings').addEventListener('click', saveSettingsFromForm);
+    // 실수금 계좌 설정 (설정 시트)
+    $('#setBank').addEventListener('change', function (e) {
+      const custom = e.target.value === '__custom__';
+      $('#setBankCustom').hidden = !custom;
+      if (custom) $('#setBankCustom').focus();
+    });
+    $('#setAccountNo').addEventListener('input', function (e) { e.target.value = cleanAccountInput(e.target.value); });
+    $('#btnSaveAccount').addEventListener('click', function () {
+      const err = saveAccountFromSettings();
+      if (err) { toast(err); return; }
+      toast('실수금 계좌를 이 기기에 저장했습니다');
+    });
+    $('#btnClearAccount').addEventListener('click', function () {
+      if (!loadTransferAccount()) { toast('저장된 실수금 계좌가 없습니다'); return; }
+      if (!window.confirm('이 기기에 저장된 실수금 계좌를 초기화할까요?')) return;
+      saveTransferAccount(null);
+      fillAccountForm($('#setBank'), $('#setBankCustom'), null);
+      $('#setAccountNo').value = '';
+      $('#setHolder').value = '';
+      $('#setTossMe').value = '';
+      const stEl = $('#accountStatus');
+      if (stEl) { stEl.className = 'key-mode-pill warn'; stEl.textContent = '미등록'; }
+      syncAccountStatusUI();
+      toast('실수금 계좌를 초기화했습니다');
+    });
     $('#setClientKey').addEventListener('input', function (e) { updateKeyHint(e.target.value); });
     $('#setSimMode').addEventListener('change', function (e) {
       if (e.target.checked) toast('저장하면 시뮬레이션 모드로 동작합니다');
@@ -1423,10 +1893,99 @@
       if (state.activeTab === 'qr' && $('#view-qr').classList.contains('active')) renderQrTab();
     });
 
+    // 결제 방식 세그먼트
+    $('#payMethodSegment').addEventListener('click', function (e) {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      setPayMethod(btn.dataset.method);
+      if (btn.dataset.method === 'transfer') toast('토스 송금 QR (실수금) 모드');
+      else toast('카드 결제창 (테스트) 모드');
+    });
+
+    // QR 탭 세그먼트
+    $('#qrSeg').addEventListener('click', function (e) {
+      const btn = e.target.closest('.qr-seg-btn');
+      if (!btn) return;
+      switchQrTab(btn.dataset.qr);
+    });
+
+    // 토스 송금 QR (QR 탭 인라인)
+    $('#btnTrRegister').addEventListener('click', function () { openAccountSheet('qr'); });
+    $('#trAmountInput').addEventListener('input', function (e) {
+      const digits = e.target.value.replace(/[^0-9]/g, '').slice(0, 8);
+      let num = digits ? Number(digits) : 0;
+      if (num > MAX_AMOUNT) {
+        num = MAX_AMOUNT;
+        e.target.value = String(MAX_AMOUNT);
+        toast('최대 ' + formatKRW(MAX_AMOUNT) + '까지 입력할 수 있어요');
+      }
+      state.amount = num;
+      updateAmountUI(false);
+    });
+    $('#trMemoInput').addEventListener('input', function (e) {
+      state.transferMemo = e.target.value.slice(0, 20);
+      if (state.activeTab === 'qr') renderQrTab();
+    });
+    $('#btnTrCopyAcct').addEventListener('click', function () {
+      const acct = loadTransferAccount();
+      if (!acct) return;
+      copyText(acct.accountNo, '계좌번호를 복사했습니다');
+    });
+    $('#btnTrCopyLink').addEventListener('click', function () {
+      if (!state.lastTransferLink) { toast('금액을 100원 이상 입력해주세요'); return; }
+      copyText(state.lastTransferLink, '토스 송금 링크를 복사했습니다');
+    });
+    $('#btnTrCopyCustomer').addEventListener('click', function () {
+      const link = state.amount >= MIN_AMOUNT ? buildTransferCustomerLink() : '';
+      if (!link) { toast('금액을 100원 이상 입력해주세요'); return; }
+      copyText(link, '고객 화면 링크를 복사했습니다');
+    });
+    $('#btnTrChangeAcct').addEventListener('click', function () { openAccountSheet('qr'); });
+    $('#btnTrConfirm').addEventListener('click', recordTransferPayment);
+
+    // 토스 송금 QR 시트
+    $('#transferClose').addEventListener('click', closeTransferSheet);
+    $('#transferSheet').addEventListener('click', function (e) { if (e.target === $('#transferSheet')) closeTransferSheet(); });
+    $('#transferCopyAcct').addEventListener('click', function () {
+      const acct = loadTransferAccount();
+      if (!acct) return;
+      copyText(acct.accountNo, '계좌번호를 복사했습니다');
+    });
+    $('#transferCopyLink').addEventListener('click', function () {
+      const acct = loadTransferAccount();
+      if (!acct || state.amount < MIN_AMOUNT) return;
+      copyText(buildTossSendLink(acct, state.amount, ''), '토스 송금 링크를 복사했습니다');
+    });
+    $('#transferChangeAcct').addEventListener('click', function () {
+      closeTransferSheet();
+      openAccountSheet('transfer');
+    });
+    $('#btnTransferConfirm').addEventListener('click', recordTransferPayment);
+
+    // 실수금 계좌 등록 시트
+    $('#accountSheetClose').addEventListener('click', closeAccountSheet);
+    $('#accountSheet').addEventListener('click', function (e) { if (e.target === $('#accountSheet')) closeAccountSheet(); });
+    $('#btnAccountSave').addEventListener('click', submitAccountSheet);
+    $('#acctBank').addEventListener('change', function (e) {
+      const custom = e.target.value === '__custom__';
+      $('#acctBankCustom').hidden = !custom;
+      if (custom) $('#acctBankCustom').focus();
+    });
+    $('#acctAccountNo').addEventListener('input', function (e) { e.target.value = cleanAccountInput(e.target.value); });
+
     // 결제 / QR
-    $('#btnPayRequest').addEventListener('click', function () { startPayment('pos'); });
+    $('#btnPayRequest').addEventListener('click', function () {
+      if (state.payMethod === 'transfer') startTransferPayment();
+      else startPayment('pos');
+    });
     $('#cPayBtn').addEventListener('click', function () { startPayment('customer'); });
-    $('#btnQrLink').addEventListener('click', openQrModal);
+    $('#cCopyAcct').addEventListener('click', function () {
+      if (state.customerInfo && state.customerInfo.acct) copyText(state.customerInfo.acct, '계좌번호를 복사했습니다');
+    });
+    $('#btnQrLink').addEventListener('click', function () {
+      state.qrTabMode = 'card';
+      switchTab('qr');
+    });
     $('#btnCopyQrLink').addEventListener('click', function () {
       const link = state.lastQrLink || (qrOrder().amount >= MIN_AMOUNT ? buildPayLink(qrOrder()) : '');
       if (!link) { toast('결제 금액을 100원 이상 입력해주세요'); return; }
@@ -1454,14 +2013,6 @@
 
     // 영수증 모달
     $('#receiptModal').addEventListener('click', function (e) { if (e.target === $('#receiptModal')) closeReceiptModal(); });
-
-    // QR 모달
-    $('#qrModalClose').addEventListener('click', closeQrModal);
-    $('#qrModal').addEventListener('click', function (e) { if (e.target === $('#qrModal')) closeQrModal(); });
-    $('#btnCopyQrModalLink').addEventListener('click', function () { copyText(state.lastQrLink, 'QR 결제 링크를 복사했습니다'); });
-    $('#btnOpenQrModalLink').addEventListener('click', function () {
-      if (state.lastQrLink) window.open(state.lastQrLink, '_blank', 'noopener');
-    });
 
     // 거래내역 필터 / 검색 / 목록
     $('#filterRow').addEventListener('click', function (e) {
@@ -1497,7 +2048,8 @@
     document.addEventListener('keydown', function (e) {
       if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
-        if (!$('#qrModal').hidden) return closeQrModal();
+        if (!$('#accountSheet').hidden) return closeAccountSheet();
+        if (!$('#transferSheet').hidden) return closeTransferSheet();
         if (!$('#receiptModal').hidden) return closeReceiptModal();
         if (!$('#resultModal').hidden) return closeResultModal();
         if (!$('#widgetSheet').hidden) return closeWidgetSheet();
@@ -1529,7 +2081,7 @@
     bindEvents();
     renderPresetChips();
     updateAmountUI();
-    updateModeBadge();
+    applyPayMethodUI();
     updateTabCount();
 
     const params = new URLSearchParams(location.search);
@@ -1557,6 +2109,10 @@
         amount: parseInt(params.get('a') || '0', 10) || 0,
         orderName: params.get('n') || '기본 상품',
         storeName: params.get('m') || settings.storeName,
+        pm: params.get('pm'),
+        bank: params.get('bank') || '',
+        acct: params.get('acct') || '',
+        holder: params.get('ah') || '',
       });
       applyModeUI();
       enterCustomerView();
