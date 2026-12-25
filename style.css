@@ -921,7 +921,6 @@ button { cursor: pointer; border: none; background: none; }
 }
 a.btn { text-decoration: none; }
 a.btn.full + a.btn.full, .btn.full + .btn-row, .btn-row + .btn.full, .btn-row + .btn-row { margin-top: 8px; }
-.btn.soft-blue.full + .btn-row { margin-top: 8px; }
 .btn.green.solid {
   background: var(--green); color: #fff;
   box-shadow: 0 6px 16px rgba(0, 178, 100, 0.26);

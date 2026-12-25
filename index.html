@@ -8,10 +8,10 @@
   <title>TOSS POS · 토스 송금 QR · 토스페이먼츠 웹 결제 단말기</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230064FF'/%3E%3Ctext x='32' y='44' font-size='34' font-weight='800' text-anchor='middle' fill='white' font-family='Arial'%3E%E2%82%A9%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
   <script defer src="qrcode.min.js"></script>
   <script defer src="https://js.tosspayments.com/v2/standard"></script>
-  <script defer src="app.js?v=2"></script>
+  <script defer src="app.js?v=3"></script>
 </head>
 <body>
   <div class="app" id="app">
@@ -172,7 +172,6 @@
             <p class="qr-guide">스캔 시 토스 앱 송금 화면에 은행·계좌·금액이 자동 입력됩니다.</p>
 
             <a class="btn primary xl full" id="btnTrOpenToss" href="#">토스 앱으로 바로 송금하기</a>
-            <a class="btn soft-blue full" id="btnTrOpenTossMe" target="_blank" rel="noopener" hidden></a>
             <div class="btn-row">
               <button type="button" class="btn outline" id="btnTrCopyLink">링크 복사</button>
               <button type="button" class="btn outline" id="btnTrCopyCustomer">고객 화면 링크 복사</button>
@@ -323,7 +322,6 @@
         <div class="qr-url" id="transferLink">—</div>
         <p class="qr-guide">스캔 시 토스 앱 송금 화면에 은행·계좌·금액이 자동 입력됩니다.</p>
         <a class="btn primary xl full" id="transferOpenToss" href="#">토스 앱으로 바로 송금하기</a>
-        <a class="btn soft-blue full" id="transferOpenTossMe" target="_blank" rel="noopener" hidden></a>
         <div class="btn-row">
           <button type="button" class="btn outline" id="transferCopyLink">송금 링크 복사</button>
           <button type="button" class="btn outline" id="transferChangeAcct">계좌 변경</button>
@@ -366,9 +364,6 @@
 
         <label class="field-label" for="acctHolder">예금주 표시명 (선택)</label>
         <input type="text" id="acctHolder" class="text-input" maxlength="20" autocomplete="off" placeholder="예: 홍길동 (비우면 표시 안 함)">
-
-        <label class="field-label" for="acctTossMe">toss.me 아이디 또는 링크 (선택)</label>
-        <input type="text" id="acctTossMe" class="text-input" maxlength="60" autocomplete="off" spellcheck="false" placeholder="toss.me/아이디 또는 아이디">
 
         <div class="set-warn" role="note">🔒 입력한 계좌 정보는 <b>이 기기의 브라우저(localStorage)에만 저장</b>됩니다. 서버나 공개 저장소로 전송되지 않습니다.</div>
       </div>
@@ -416,9 +411,6 @@
 
           <label class="field-label" for="setHolder">예금주 표시명 (선택)</label>
           <input type="text" id="setHolder" class="text-input" maxlength="20" autocomplete="off" placeholder="예: 홍길동">
-
-          <label class="field-label" for="setTossMe">toss.me 아이디 또는 링크 (선택)</label>
-          <input type="text" id="setTossMe" class="text-input" maxlength="60" autocomplete="off" spellcheck="false" placeholder="toss.me/아이디 또는 아이디">
 
           <div class="set-warn" role="note">🔒 계좌번호·예금주는 이 브라우저(localStorage)에만 저장됩니다. 저장소·서버로 전송되지 않습니다.</div>
           <div class="btn-row">

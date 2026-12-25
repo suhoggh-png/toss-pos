@@ -221,14 +221,6 @@
     // 입력 중에는 숫자와 하이픈만 허용 (연속 하이픈 정리)
     return String(raw == null ? '' : raw).replace(/[^0-9-]/g, '').replace(/-{2,}/g, '-').slice(0, 20);
   }
-  function normalizeTossMe(raw) {
-    let s = String(raw == null ? '' : raw).trim();
-    if (!s) return '';
-    s = s.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/^toss\.me\//i, '');
-    s = s.split(/[/?#]/)[0].replace(/^@/, '');
-    return /^[A-Za-z0-9_.-]{2,30}$/.test(s) ? s : '';
-  }
-  function tossMeUrl(id) { return id ? 'https://toss.me/' + encodeURIComponent(id) : ''; }
   function formatAccountNo(bank, digits) {
     const d = normalizeAccountNo(digits);
     if (!d) return '';
@@ -249,13 +241,12 @@
       bank: String(a.bank || '토스뱅크').slice(0, 12),
       accountNo: accountNo,
       holder: String(a.holder || '').slice(0, 20),
-      tossme: normalizeTossMe(a.tossme || ''),
     };
   }
   function saveTransferAccount(acct) {
     if (!acct) { try { localStorage.removeItem(LS.account); } catch (e) {} return; }
     writeJson(LS.account, {
-      bank: acct.bank, accountNo: acct.accountNo, holder: acct.holder || '', tossme: acct.tossme || '',
+      bank: acct.bank, accountNo: acct.accountNo, holder: acct.holder || '',
     });
   }
   function buildTossSendLink(acct, amount, memo) {
@@ -520,19 +511,16 @@
     customEl.hidden = isPreset;
     customEl.value = isPreset ? '' : bank;
   }
-  function readAccountForm(selectEl, customEl, acctEl, holderEl, tossmeEl) {
+  function readAccountForm(selectEl, customEl, acctEl, holderEl) {
     let bank = selectEl.value;
     if (bank === '__custom__') bank = customEl.value.trim().slice(0, 12);
     const accountNo = normalizeAccountNo(acctEl.value);
     const holder = holderEl.value.trim().slice(0, 20);
-    const rawToss = tossmeEl.value.trim();
-    const tossme = normalizeTossMe(rawToss);
-    return { bank: bank, accountNo: accountNo, holder: holder, tossme: tossme, tossmeInvalid: !!rawToss && !tossme };
+    return { bank: bank, accountNo: accountNo, holder: holder };
   }
   function validateAccountDraft(d) {
     if (!d.bank) return '은행을 선택하거나 입력해 주세요';
     if (d.accountNo.length < 8 || d.accountNo.length > 16) return '계좌번호를 8~16자리 숫자로 입력해 주세요';
-    if (d.tossmeInvalid) return 'toss.me 아이디 형식이 올바르지 않아요 (영문·숫자·._- 2~30자)';
     return '';
   }
 
@@ -543,7 +531,6 @@
     fillAccountForm($('#acctBank'), $('#acctBankCustom'), acct);
     $('#acctAccountNo').value = acct ? formatAccountNo(acct.bank, acct.accountNo) : '';
     $('#acctHolder').value = acct ? acct.holder : '';
-    $('#acctTossMe').value = acct ? acct.tossme : '';
     $('#accountSheet').hidden = false;
     syncScrollLock();
     setTimeout(function () { try { $('#acctAccountNo').focus(); } catch (e) {} }, 120);
@@ -570,7 +557,7 @@
     renderQrTab();
   }
   function submitAccountSheet() {
-    const d = readAccountForm($('#acctBank'), $('#acctBankCustom'), $('#acctAccountNo'), $('#acctHolder'), $('#acctTossMe'));
+    const d = readAccountForm($('#acctBank'), $('#acctBankCustom'), $('#acctAccountNo'), $('#acctHolder'));
     const err = validateAccountDraft(d);
     if (err) { toast(err); return; }
     const next = state.accountSheetNext;
@@ -584,7 +571,6 @@
       fillAccountForm($('#setBank'), $('#setBankCustom'), d);
       $('#setAccountNo').value = formatAccountNo(d.bank, d.accountNo);
       $('#setHolder').value = d.holder;
-      $('#setTossMe').value = d.tossme;
     }
     toast('실수금 계좌를 이 기기에 저장했습니다');
     if (next === 'transfer' && state.amount >= MIN_AMOUNT) openTransferSheet();
@@ -626,15 +612,6 @@
     $('#transferQrMeta').textContent = orderName + ' · ' + formatKRW(amount);
     $('#transferLink').textContent = link;
     $('#transferOpenToss').setAttribute('href', link);
-    const tm = $('#transferOpenTossMe');
-    if (a.tossme) {
-      tm.href = tossMeUrl(a.tossme);
-      tm.textContent = 'toss.me/' + a.tossme + ' 프로필 열기';
-      tm.hidden = false;
-    } else {
-      tm.hidden = true;
-      tm.removeAttribute('href');
-    }
   }
   function recordTransferPayment() {
     const acct = loadTransferAccount();
@@ -1509,7 +1486,6 @@
     const meta = $('#trQrMeta');
     const linkEl = $('#trLinkText');
     const openToss = $('#btnTrOpenToss');
-    const tm = $('#btnTrOpenTossMe');
     if (amount < MIN_AMOUNT) {
       state.lastTransferLink = '';
       qrBox.classList.add('empty');
@@ -1530,14 +1506,6 @@
       linkEl.textContent = link;
       openToss.setAttribute('href', link);
       openToss.classList.remove('disabled');
-    }
-    if (acct.tossme) {
-      tm.href = tossMeUrl(acct.tossme);
-      tm.textContent = 'toss.me/' + acct.tossme + ' 프로필 열기';
-      tm.hidden = false;
-    } else {
-      tm.hidden = true;
-      tm.removeAttribute('href');
     }
   }
   function renderCardQrPanel() {
@@ -1688,7 +1656,6 @@
     fillAccountForm($('#setBank'), $('#setBankCustom'), acct);
     $('#setAccountNo').value = acct ? formatAccountNo(acct.bank, acct.accountNo) : '';
     $('#setHolder').value = acct ? acct.holder : '';
-    $('#setTossMe').value = acct ? acct.tossme : '';
     const stEl = $('#accountStatus');
     if (stEl) {
       stEl.className = 'key-mode-pill' + (acct ? ' ok' : ' warn');
@@ -1712,7 +1679,7 @@
     syncScrollLock();
   }
   function saveAccountFromSettings() {
-    const d = readAccountForm($('#setBank'), $('#setBankCustom'), $('#setAccountNo'), $('#setHolder'), $('#setTossMe'));
+    const d = readAccountForm($('#setBank'), $('#setBankCustom'), $('#setAccountNo'), $('#setHolder'));
     if (!d.accountNo) return '계좌번호를 입력해 주세요';
     const err = validateAccountDraft(d);
     if (err) return err;
@@ -1740,7 +1707,7 @@
       toast('클라이언트 키는 test_gck_ 또는 live_gck_로 시작해야 합니다');
       return;
     }
-    const acctDraft = readAccountForm($('#setBank'), $('#setBankCustom'), $('#setAccountNo'), $('#setHolder'), $('#setTossMe'));
+    const acctDraft = readAccountForm($('#setBank'), $('#setBankCustom'), $('#setAccountNo'), $('#setHolder'));
     if (acctDraft.accountNo) {
       const acctErr = validateAccountDraft(acctDraft);
       if (acctErr) { toast(acctErr); return; }
@@ -1800,7 +1767,6 @@
       fillAccountForm($('#setBank'), $('#setBankCustom'), null);
       $('#setAccountNo').value = '';
       $('#setHolder').value = '';
-      $('#setTossMe').value = '';
       const stEl = $('#accountStatus');
       if (stEl) { stEl.className = 'key-mode-pill warn'; stEl.textContent = '미등록'; }
       syncAccountStatusUI();
